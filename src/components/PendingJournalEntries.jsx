@@ -5,6 +5,7 @@ import { useJournalClassificationMap } from '../hooks/useJournalClassificationMa
 import { useEventPeriods } from '../hooks/useEventPeriods'
 import { useCustomRules } from '../hooks/useCustomRules'
 import { describeClassification, limitVariants } from '../lib/classificationDetail'
+import NewDefinitionInline from './NewDefinitionInline'
 import { ALL_CLASSIFICATIONS, classificationsForInstitution, classifyDescription } from '../lib/journalRules'
 
 const yen = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 0 })
@@ -89,12 +90,35 @@ function candidatesForStage(item, stage, extraClassifications) {
 // 自動仕訳する」チェックボックスを表示する（2026-09-20、本人の指示：「未仕訳を仕訳する際、
 // 今後は自動仕訳に登録できる仕組みが欲しい」）。PayPay等、あえて毎回確認が必要な設計の
 // 摘要（review状態）ではチェックしても効果が無く紛らわしいため、その場合は表示しない。
-function ResolvePanel({ item, classificationMap, detailsByClassification1, extraClassifications, resolving, queueError, canLearnRule, onResolve }) {
+function ResolvePanel({ item, classificationMap, detailsByClassification1, classification2Options, classification3Options, extraClassifications, resolving, queueError, canLearnRule, onResolve, onRegisterDefinition }) {
   const [memoInput, setMemoInput] = useState('')
   const [otherStage, setOtherStage] = useState(0)
   const [saveAsRule, setSaveAsRule] = useState(false)
+  // 新しい仕訳の追加フォーム（2026-12-06新設）。registered＝登録は成功したが確定に失敗した分類１
+  // （再試行では登録を繰り返さず、確定だけをやり直す）。
+  const [showNew, setShowNew] = useState(false)
+  const [registering, setRegistering] = useState(false)
+  const [registerError, setRegisterError] = useState(null)
+  const [registered, setRegistered] = useState(null)
 
   const { shown, hasMore } = candidatesForStage(item, otherStage, extraClassifications)
+
+  async function handleRegisterAndResolve(def) {
+    setRegisterError(null)
+    setRegistering(true)
+    try {
+      await onRegisterDefinition(def)
+    } catch (err) {
+      setRegisterError(err?.message ?? String(err))
+      setRegistering(false)
+      return
+    }
+    setRegistered(def.classification1)
+    setRegistering(false)
+    // 確定の失敗は resolveQueueItem 側で queueError に入る（ここでは例外にならない）。成功すれば
+    // この明細はキューから外れてパネルごと消える。
+    await onResolve(def.classification1, memoInput, saveAsRule)
+  }
 
   return (
     <div className="px-3 pb-3 pt-1 bg-black/[0.015]">
@@ -142,6 +166,13 @@ function ResolvePanel({ item, classificationMap, detailsByClassification1, extra
           </button>
         )}
         <button
+          onClick={() => setShowNew(v => !v)}
+          disabled={resolving || registering || registered != null}
+          className="px-3 py-1.5 rounded-full bg-[#007AFF]/10 text-[#007AFF] text-[13px] font-medium active:opacity-60 disabled:opacity-40"
+        >
+          ＋ 新しい仕訳を追加して確定
+        </button>
+        <button
           onClick={() => onResolve(null, memoInput, false)}
           disabled={resolving}
           className="px-3 py-1.5 rounded-full bg-black/[0.06] text-[#8E8E93] text-[13px] font-medium active:opacity-60 disabled:opacity-40"
@@ -149,6 +180,34 @@ function ResolvePanel({ item, classificationMap, detailsByClassification1, extra
           未分類のまま保存
         </button>
       </div>
+      {showNew && registered == null && (
+        <NewDefinitionInline
+          institution={item.institution}
+          direction={item.direction}
+          classificationMap={classificationMap}
+          detailsByClassification1={detailsByClassification1}
+          classification2Options={classification2Options}
+          classification3Options={classification3Options}
+          busy={registering || resolving}
+          serverError={registerError}
+          onSubmit={handleRegisterAndResolve}
+          onCancel={() => { setShowNew(false); setRegisterError(null) }}
+        />
+      )}
+      {registered != null && (
+        <div className="mt-2 p-3 rounded-[12px] bg-white space-y-2">
+          <p className="text-[13px] text-[#1C1C1E]">
+            「{registered}」は登録済みです。{queueError ? '明細の確定に失敗しました。もう一度確定してください（登録は繰り返しません）。' : '明細を確定しています…'}
+          </p>
+          <button
+            onClick={() => onResolve(registered, memoInput, saveAsRule)}
+            disabled={resolving}
+            className="px-4 py-2 rounded-[10px] bg-[#007AFF] text-white text-[13px] font-medium active:opacity-60 disabled:opacity-40"
+          >
+            この分類で確定をやり直す
+          </button>
+        </div>
+      )}
       {queueError && (
         <p className="mt-2 text-[13px] text-[#FF3B30]">保存に失敗しました：{queueError}（もう一度お試しください）</p>
       )}
@@ -310,7 +369,7 @@ export default function PendingJournalEntries({ onImported }) {
   const {
     map: classificationMap, classification2Options, classification3Options, institutionGroupOptions,
     classification1ByInstitution, allClassification1, detailsByClassification1,
-    addDefinition,
+    addDefinition, addDefinitionStrict,
   } = useJournalClassificationMap(user?.id)
   const { periods: eventPeriods } = useEventPeriods(user?.id)
   const { addRule: addCustomRule } = useCustomRules(user?.id)
@@ -460,6 +519,8 @@ export default function PendingJournalEntries({ onImported }) {
                     item={item}
                     classificationMap={classificationMap}
                     detailsByClassification1={detailsByClassification1}
+                    classification2Options={classification2Options}
+                    classification3Options={classification3Options}
                     extraClassifications={{
                       forInstitution: classification1ByInstitution.get(item.institution) || [],
                       all: allClassification1,
@@ -468,6 +529,14 @@ export default function PendingJournalEntries({ onImported }) {
                     queueError={isResolving ? queueError : null}
                     canLearnRule={canLearnRule}
                     onResolve={(classification, memo, saveAsRule) => handleResolve(item, classification, memo, saveAsRule)}
+                    onRegisterDefinition={def => addDefinitionStrict({
+                      institutionOrGroup: item.institution,
+                      classification1: def.classification1,
+                      classification2: def.classification2,
+                      classification3: def.classification3,
+                      cashflowDirection: item.direction,
+                      note: def.note,
+                    })}
                   />
                 )}
               </div>
