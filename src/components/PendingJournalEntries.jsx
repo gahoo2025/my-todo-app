@@ -4,6 +4,7 @@ import { useBankStatementImport } from '../hooks/useBankStatementImport'
 import { useJournalClassificationMap } from '../hooks/useJournalClassificationMap'
 import { useEventPeriods } from '../hooks/useEventPeriods'
 import { useCustomRules } from '../hooks/useCustomRules'
+import { describeClassification } from '../lib/classificationDetail'
 import { ALL_CLASSIFICATIONS, classificationsForInstitution, classifyDescription } from '../lib/journalRules'
 
 const yen = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 0 })
@@ -16,21 +17,46 @@ function eventsOnDate(eventPeriods, date) {
   return (eventPeriods || []).filter(p => date >= p.dateFrom && date <= p.dateTo)
 }
 
-// 確認要の候補ボタン1つ分。ラベル（分類１）の下に、journal_classification_mapから引いた
-// 分類２・分類３を常時小さく表示する（2026-09-19、本人の指示。候補ごとに別の「詳細」ボタンを
-// 置くと第3段階＝全分類でボタン数が倍増し使い勝手が悪化するため、追加の操作要素は作らず
-// サブテキスト表示のみにした）。対応データが無い場合は何も表示しない。
-function CandidateButton({ classification, institution, classificationMap, disabled, onClick }) {
-  const detail = classificationMap.get(`${institution}|${classification}`)
-  const sub = detail ? [detail.classification_2, detail.classification_3].filter(Boolean).join(' / ') : ''
+// 確認要の候補ボタン1つ分。ラベル（分類１）の下に、分類２・分類３をラベル付きで表示する。
+// 2026-09-19：journal_classification_mapから引いた分類２・３を小さく常時表示（本人の指示。
+// 候補ごとに別の「詳細」ボタンを置くと第3段階＝全分類でボタン数が倍増するためサブテキスト表示のみ）。
+// 2026-12-06：本人の指摘「候補がどの分類か（分類１・２・３）が分からず選べない」を受け、
+// ①「分類２／分類３」のラベルを付け、文字を大きく・濃くした ②この取引先に登録が無い場合は
+// 空欄にせず、他の取引先の登録を参考表示しつつ「この取引先は未登録」と明示する
+// （年間集計は(取引先|分類１)が無いと「未対応」になるため、流用値を確定後の値と誤解させない）。
+function CandidateButton({ classification, institution, classificationMap, detailsByClassification1, disabled, onClick }) {
+  const d = describeClassification({
+    institution, classification1: classification, exactMap: classificationMap, rowsByClassification1: detailsByClassification1,
+  })
+  const pair = d.kind === 'exact' || d.kind === 'other-unique'
+    ? `分類２ ${d.classification2 || '－'}｜分類３ ${d.classification3 || '－'}`
+    : ''
+  const unregistered = d.kind !== 'exact'
+  const shown = d.variants.slice(0, 2)
+  const rest = d.variants.length - shown.length
   return (
     <button
       onClick={onClick}
       disabled={disabled}
-      className="px-3 py-1.5 rounded-[14px] bg-[#007AFF]/10 text-[#007AFF] text-[13px] font-medium active:opacity-60 disabled:opacity-40 text-left"
+      className={`px-3 py-1.5 rounded-[14px] text-[13px] font-medium active:opacity-60 disabled:opacity-40 text-left ${unregistered ? 'bg-[#FF9500]/10 text-[#007AFF]' : 'bg-[#007AFF]/10 text-[#007AFF]'}`}
     >
       <span className="block">{classification}</span>
-      {sub && <span className="block text-[10px] font-normal text-[#AEAEB2] mt-0.5">{sub}</span>}
+      {d.kind === 'exact' && <span className="block text-[12px] font-normal text-[#6C6C70] mt-0.5">{pair}</span>}
+      {d.kind === 'other-unique' && (
+        <span className="block text-[12px] font-normal text-[#C93400] mt-0.5">
+          この取引先は未登録（他の取引先：{pair}）
+        </span>
+      )}
+      {d.kind === 'other-conflict' && (
+        <span className="block text-[12px] font-normal text-[#C93400] mt-0.5">
+          この取引先は未登録・他の取引先で異なる：
+          {shown.map(v => `${v.institution} ${v.classification2 || '－'}/${v.classification3 || '－'}`).join('、')}
+          {rest > 0 ? ` ほか${rest}件` : ''}
+        </span>
+      )}
+      {d.kind === 'none' && (
+        <span className="block text-[12px] font-normal text-[#C93400] mt-0.5">分類２・３ 未登録</span>
+      )}
     </button>
   )
 }
@@ -64,7 +90,7 @@ function candidatesForStage(item, stage, extraClassifications) {
 // 自動仕訳する」チェックボックスを表示する（2026-09-20、本人の指示：「未仕訳を仕訳する際、
 // 今後は自動仕訳に登録できる仕組みが欲しい」）。PayPay等、あえて毎回確認が必要な設計の
 // 摘要（review状態）ではチェックしても効果が無く紛らわしいため、その場合は表示しない。
-function ResolvePanel({ item, classificationMap, extraClassifications, resolving, queueError, canLearnRule, onResolve }) {
+function ResolvePanel({ item, classificationMap, detailsByClassification1, extraClassifications, resolving, queueError, canLearnRule, onResolve }) {
   const [memoInput, setMemoInput] = useState('')
   const [otherStage, setOtherStage] = useState(0)
   const [saveAsRule, setSaveAsRule] = useState(false)
@@ -92,6 +118,9 @@ function ResolvePanel({ item, classificationMap, extraClassifications, resolving
           次回から自動仕訳する（同じ摘要が来たら自動でこの分類にする）
         </label>
       )}
+      <p className="text-[11px] text-[#6C6C70] mb-1.5">
+        ボタンの名前＝分類１。下の文字＝分類２・分類３。オレンジの文字は、この取引先では分類２・３が未登録（確定すると年間集計の分類２・３は「未対応」になります）。
+      </p>
       <div className="flex flex-wrap gap-2">
         {shown.map(c => (
           <CandidateButton
@@ -99,6 +128,7 @@ function ResolvePanel({ item, classificationMap, extraClassifications, resolving
             classification={c}
             institution={item.institution}
             classificationMap={classificationMap}
+            detailsByClassification1={detailsByClassification1}
             disabled={resolving}
             onClick={() => onResolve(c, memoInput, saveAsRule)}
           />
@@ -280,7 +310,7 @@ export default function PendingJournalEntries({ onImported }) {
   const { queue, queueError, resolvingPendingId, resolveQueueItem } = useBankStatementImport(user?.id, onImported)
   const {
     map: classificationMap, classification2Options, classification3Options, institutionGroupOptions,
-    classification1ByInstitution, allClassification1,
+    classification1ByInstitution, allClassification1, detailsByClassification1,
     addDefinition,
   } = useJournalClassificationMap(user?.id)
   const { periods: eventPeriods } = useEventPeriods(user?.id)
@@ -430,6 +460,7 @@ export default function PendingJournalEntries({ onImported }) {
                   <ResolvePanel
                     item={item}
                     classificationMap={classificationMap}
+                    detailsByClassification1={detailsByClassification1}
                     extraClassifications={{
                       forInstitution: classification1ByInstitution.get(item.institution) || [],
                       all: allClassification1,

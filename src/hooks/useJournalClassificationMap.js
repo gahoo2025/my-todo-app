@@ -19,6 +19,10 @@ export function useJournalClassificationMap(userId) {
   // PendingJournalEntries側でALL_CLASSIFICATIONSとマージして候補に含めるための一覧。
   const [classification1ByInstitution, setClassification1ByInstitution] = useState(new Map())
   const [allClassification1, setAllClassification1] = useState([])
+  // 分類１→登録行（取引先・分類２・分類３）の一覧（2026-12-06新設）。未仕訳の候補ボタンで、
+  // この取引先に登録が無い分類１について他の取引先の登録を参考表示するため
+  // （lib/classificationDetail.js）。既存の map は変更しない。
+  const [detailsByClassification1, setDetailsByClassification1] = useState(new Map())
   const [loading, setLoading] = useState(true)
 
   const fetchMap = useCallback(async () => {
@@ -36,6 +40,7 @@ export function useJournalClassificationMap(userId) {
       const groups = new Set()
       const c1ByInstitution = new Map()
       const c1All = new Set()
+      const details = new Map()
       for (const row of data) {
         m.set(`${row.institution_or_group}|${row.classification_1}`, {
           classification_2: row.classification_2,
@@ -45,6 +50,12 @@ export function useJournalClassificationMap(userId) {
         if (row.classification_3) c3.add(row.classification_3)
         if (row.institution_or_group) groups.add(row.institution_or_group)
         if (row.classification_1) {
+          if (!details.has(row.classification_1)) details.set(row.classification_1, [])
+          details.get(row.classification_1).push({
+            institution: row.institution_or_group,
+            classification_2: row.classification_2,
+            classification_3: row.classification_3,
+          })
           c1All.add(row.classification_1)
           if (row.institution_or_group) {
             if (!c1ByInstitution.has(row.institution_or_group)) c1ByInstitution.set(row.institution_or_group, new Set())
@@ -58,6 +69,7 @@ export function useJournalClassificationMap(userId) {
       setInstitutionGroupOptions([...groups].sort())
       setClassification1ByInstitution(new Map([...c1ByInstitution].map(([k, v]) => [k, [...v].sort()])))
       setAllClassification1([...c1All].sort())
+      setDetailsByClassification1(details)
     }
     setLoading(false)
   }, [userId])
@@ -87,7 +99,7 @@ export function useJournalClassificationMap(userId) {
 
   return {
     map, classification2Options, classification3Options, institutionGroupOptions,
-    classification1ByInstitution, allClassification1,
+    classification1ByInstitution, allClassification1, detailsByClassification1,
     loading, refetch: fetchMap, addDefinition,
   }
 }
