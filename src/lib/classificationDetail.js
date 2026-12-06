@@ -43,3 +43,9 @@ export function describeClassification({ institution, classification1, exactMap,
   }
   return { kind: 'other-conflict', classification2: '', classification3: '', variants }
 }
+
+// other-conflict の表示用：先頭 limit 件と、省略した残り件数を返す。
+export function limitVariants(variants, limit = 2) {
+  const shown = variants.slice(0, limit)
+  return { shown, rest: variants.length - shown.length }
+}

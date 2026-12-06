@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { describeClassification } from '../src/lib/classificationDetail.js'
+import { describeClassification, limitVariants } from '../src/lib/classificationDetail.js'
 
 const rows = [
   { institution: '住友VISA', classification_1: 'スイミング', classification_2: '習い事', classification_3: '習い事' },
@@ -57,4 +57,24 @@ test('分類２・３が null でも落ちない', () => {
 
 test('exactMap・rowsByClassification1 が未指定でも none', () => {
   assert.equal(describeClassification({ institution: 'A', classification1: 'x' }).kind, 'none')
+})
+
+test('実データ相当：LinePay（取引先で分類２・３が異なる）は other-conflict', () => {
+  const r2 = [
+    { institution: 'みずほ銀行', classification_1: 'LinePay', classification_2: '生活費', classification_3: '生活費' },
+    { institution: '住友銀行', classification_1: 'LinePay', classification_2: '税金', classification_3: '車自動車税' },
+  ]
+  const em = new Map(r2.map(r => [`${r.institution}|${r.classification_1}`, r]))
+  const by2 = new Map([['LinePay', r2]])
+  const r = describeClassification({ institution: '住友VISA', classification1: 'LinePay', exactMap: em, rowsByClassification1: by2 })
+  assert.equal(r.kind, 'other-conflict')
+  assert.deepEqual(r.variants.map(v => v.institution), ['みずほ銀行', '住友銀行'])
+})
+
+test('limitVariants: 上限を超えた分は rest に数える', () => {
+  const v = [1, 2, 3, 4].map(n => ({ institution: `銀行${n}` }))
+  const { shown, rest } = limitVariants(v, 2)
+  assert.equal(shown.length, 2)
+  assert.equal(rest, 2)
+  assert.deepEqual(limitVariants([], 2), { shown: [], rest: 0 })
 })

@@ -4,7 +4,7 @@ import { useBankStatementImport } from '../hooks/useBankStatementImport'
 import { useJournalClassificationMap } from '../hooks/useJournalClassificationMap'
 import { useEventPeriods } from '../hooks/useEventPeriods'
 import { useCustomRules } from '../hooks/useCustomRules'
-import { describeClassification } from '../lib/classificationDetail'
+import { describeClassification, limitVariants } from '../lib/classificationDetail'
 import { ALL_CLASSIFICATIONS, classificationsForInstitution, classifyDescription } from '../lib/journalRules'
 
 const yen = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 0 })
@@ -32,8 +32,7 @@ function CandidateButton({ classification, institution, classificationMap, detai
     ? `分類２ ${d.classification2 || '－'}｜分類３ ${d.classification3 || '－'}`
     : ''
   const unregistered = d.kind !== 'exact'
-  const shown = d.variants.slice(0, 2)
-  const rest = d.variants.length - shown.length
+  const { shown, rest } = limitVariants(d.variants, 2)
   return (
     <button
       onClick={onClick}
