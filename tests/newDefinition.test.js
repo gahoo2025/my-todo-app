@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { validateNewDefinition, MAX_NAME_LENGTH } from '../src/lib/newDefinition.js'
+import { validateNewDefinition, normalizeForCompare, MAX_NAME_LENGTH } from '../src/lib/newDefinition.js'
 
 const classificationMap = new Map([['住友VISA|スイミング', { classification_2: '習い事', classification_3: '習い事' }]])
 const base = {
@@ -50,4 +50,22 @@ test('入出金区分が入金・出金以外は拒否（DBのCHECKに当たる�
 test('取引先が空は拒否。classificationMap未指定でも落ちない', () => {
   assert.equal(v({ institution: '' }).ok, false)
   assert.equal(v({ classificationMap: undefined }).ok, true)
+})
+
+test('名前の揺れ（全角半角・空白・大文字小文字）は、似た既存名があれば拒否', () => {
+  const existingNames = ['雑費とも２', 'ETC', 'chatGPT']
+  const r = v({ classification1: '雑費とも2', existingNames })
+  assert.equal(r.ok, false)
+  assert.match(r.error, /似た名前「雑費とも２」/)
+  assert.equal(v({ classification1: 'ｅｔｃ', existingNames }).ok, false)
+  assert.equal(v({ classification1: 'ChatGPT', existingNames }).ok, false)
+})
+test('完全に同じ名前は「似た名前」ではなく登録可否の通常ルールで扱う／無関係な名前は許可', () => {
+  const existingNames = ['ATM']
+  assert.equal(v({ classification1: 'ATM', existingNames }).ok, true)
+  assert.equal(v({ classification1: '全く別の名前', existingNames }).ok, true)
+})
+test('normalizeForCompare', () => {
+  assert.equal(normalizeForCompare('　Ｅ Ｔ Ｃ '), 'etc')
+  assert.equal(normalizeForCompare(null), '')
 })

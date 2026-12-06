@@ -11,9 +11,14 @@
 export const MAX_NAME_LENGTH = 30
 const DIRECTIONS = ['入金', '出金']
 
+// 名前の揺れ（全角半角・空白・大文字小文字）の比較用。表示や保存には使わない。
+export function normalizeForCompare(text) {
+  return String(text ?? '').normalize('NFKC').replace(/\s+/g, '').toLowerCase()
+}
+
 export function validateNewDefinition({
   institution, classification1, classification2, classification3, direction,
-  classificationMap, classification2Options, classification3Options,
+  classificationMap, classification2Options, classification3Options, existingNames,
 }) {
   const inst = (institution ?? '').trim()
   const name = (classification1 ?? '').trim()
@@ -25,6 +30,13 @@ export function validateNewDefinition({
   if (/[\u0000-\u001f\u007f]/.test(name)) return { ok: false, error: '仕訳１に使えない文字が含まれています' }
   if (classificationMap?.has(`${inst}|${name}`)) {
     return { ok: false, error: `「${name}」はこの取引先で登録済みです。候補から選んでください（上書きはしません）` }
+  }
+  // 既存の名前と、全角半角・空白・大文字小文字だけが違う名前は、別の仕訳として分かれてしまい
+  // 集計の行が割れるため登録しない（意味が近いだけの名前、例：住友カードと住友VISAは検出できない）。
+  const key = normalizeForCompare(name)
+  const similar = (existingNames || []).find(n => n !== name && normalizeForCompare(n) === key)
+  if (similar) {
+    return { ok: false, error: `似た名前「${similar}」があります。そちらを候補から選んでください` }
   }
   if (!classification2) return { ok: false, error: '仕訳２を選んでください' }
   if (!classification3) return { ok: false, error: '仕訳３を選んでください' }

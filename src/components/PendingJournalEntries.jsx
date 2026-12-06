@@ -100,6 +100,10 @@ function ResolvePanel({ item, classificationMap, detailsByClassification1, class
   const [registering, setRegistering] = useState(false)
   const [registerError, setRegisterError] = useState(null)
   const [registered, setRegistered] = useState(null)
+  // 登録後の確定を試して失敗した状態。resolveQueueItemは失敗を握りつぶしてqueueErrorに入れるが、
+  // 親側が resolving 中しかqueueErrorを渡さないため、パネル側で「確定に失敗した」と覚えておく。
+  const [resolveFailed, setResolveFailed] = useState(false)
+  const [resolveFailedMessage, setResolveFailedMessage] = useState(null)
 
   const { shown, hasMore } = candidatesForStage(item, otherStage, extraClassifications)
 
@@ -115,9 +119,21 @@ function ResolvePanel({ item, classificationMap, detailsByClassification1, class
     }
     setRegistered(def.classification1)
     setRegistering(false)
-    // 確定の失敗は resolveQueueItem 側で queueError に入る（ここでは例外にならない）。成功すれば
-    // この明細はキューから外れてパネルごと消える。
-    await onResolve(def.classification1, memoInput, saveAsRule)
+    await retryResolve(def.classification1)
+  }
+
+  // 登録済みの分類で確定する（登録は繰り返さない）。resolveQueueItemは失敗しても例外を投げない
+  // ため、成功すればこの明細はキューから外れてパネルごと消える＝ここに戻ってきた時点で
+  // パネルがまだ残っていれば失敗とみなす。「次回から自動仕訳」の登録が失敗して例外になる場合もある。
+  async function retryResolve(classification1) {
+    setResolveFailed(false)
+    setResolveFailedMessage(null)
+    try {
+      await onResolve(classification1, memoInput, saveAsRule)
+    } catch (err) {
+      setResolveFailedMessage(err?.message ?? String(err))
+    }
+    setResolveFailed(true)
   }
 
   return (
@@ -188,6 +204,7 @@ function ResolvePanel({ item, classificationMap, detailsByClassification1, class
           detailsByClassification1={detailsByClassification1}
           classification2Options={classification2Options}
           classification3Options={classification3Options}
+          existingNames={[...ALL_CLASSIFICATIONS, ...extraClassifications.all]}
           busy={registering || resolving}
           serverError={registerError}
           onSubmit={handleRegisterAndResolve}
@@ -197,10 +214,13 @@ function ResolvePanel({ item, classificationMap, detailsByClassification1, class
       {registered != null && (
         <div className="mt-2 p-3 rounded-[12px] bg-white space-y-2">
           <p className="text-[13px] text-[#1C1C1E]">
-            「{registered}」は登録済みです。{queueError ? '明細の確定に失敗しました。もう一度確定してください（登録は繰り返しません）。' : '明細を確定しています…'}
+            「{registered}」は登録済みです。{resolveFailed ? '明細の確定に失敗しました。もう一度確定してください（登録は繰り返しません）。' : '明細を確定しています…'}
           </p>
+          {resolveFailed && resolveFailedMessage && (
+            <p className="text-[12px] text-[#FF3B30]">{resolveFailedMessage}</p>
+          )}
           <button
-            onClick={() => onResolve(registered, memoInput, saveAsRule)}
+            onClick={() => retryResolve(registered)}
             disabled={resolving}
             className="px-4 py-2 rounded-[10px] bg-[#007AFF] text-white text-[13px] font-medium active:opacity-60 disabled:opacity-40"
           >
