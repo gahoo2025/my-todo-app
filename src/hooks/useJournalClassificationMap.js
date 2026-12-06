@@ -97,9 +97,35 @@ export function useJournalClassificationMap(userId) {
     await fetchMap()
   }
 
+  // 未仕訳の明細を仕訳する場面で、新しい仕訳分類を1件登録する（2026-12-06新設）。
+  // addDefinition（upsert）と違い、**insertのみ**＝同じ (取引先, 仕訳１) が既にあれば一意制約違反
+  // （23505）で失敗し、上書きしない。分類２・３は集計時に (取引先|分類１) で引くため、上書きすると
+  // 過去分の集計が変わってしまうのを、画面ではなくDBの制約で防ぐ。
+  async function addDefinitionStrict({ institutionOrGroup, classification1, classification2, classification3, cashflowDirection, note }) {
+    const { error } = await supabase.from('journal_classification_map').insert({
+      user_id: userId,
+      institution_or_group: institutionOrGroup,
+      classification_1: classification1,
+      classification_2: classification2,
+      classification_3: classification3,
+      cashflow_direction: cashflowDirection,
+      status: '新規',
+      note: note || null,
+    })
+    if (error) {
+      if (error.code === '23505') {
+        const e = new Error(`「${classification1}」はこの取引先で既に登録されています（上書きはしません）。画面を更新して候補から選んでください`)
+        e.code = '23505'
+        throw e
+      }
+      throw error
+    }
+    await fetchMap()
+  }
+
   return {
     map, classification2Options, classification3Options, institutionGroupOptions,
     classification1ByInstitution, allClassification1, detailsByClassification1,
-    loading, refetch: fetchMap, addDefinition,
+    loading, refetch: fetchMap, addDefinition, addDefinitionStrict,
   }
 }
